@@ -230,11 +230,37 @@
   invisible(TRUE)
 }
 
+# Per-client cache of resolved usernames. contacts.resolveUsername is one of
+# Telegram's most tightly rate-limited methods: calling it for every helper
+# call (download_channel_info, then _messages, then _reactions, ...) quickly
+# earns escalating FLOOD_WAITs. Telethon avoids this by remembering usernames in
+# its session; here the cache lives on the client object for
+# `getOption("telegramR.username_cache_ttl", 3600)` seconds (0 disables it).
+.telegramR_username_cache <- function(client) {
+  cache <- attr(client, "telegramR_username_cache", exact = TRUE)
+  if (!is.environment(cache)) {
+    cache <- new.env(parent = emptyenv())
+    attr(client, "telegramR_username_cache") <- cache
+  }
+  cache
+}
+
 .telegramR_resolve_username_entity <- function(client, username) {
+  key <- tolower(username)
+  ttl <- suppressWarnings(as.numeric(getOption("telegramR.username_cache_ttl", 3600)))
+  use_cache <- length(ttl) == 1 && !is.na(ttl) && ttl > 0 && is.environment(client)
+  if (use_cache) {
+    cache <- .telegramR_username_cache(client)
+    hit <- cache[[key]]
+    if (!is.null(hit) && difftime(Sys.time(), hit$at, units = "secs") < ttl) {
+      return(hit$entity)
+    }
+  }
   result <- .telegramR_resolve_future(client$call(ResolveUsernameRequest$new(username)))
   pid <- get_peer_id(result$peer, add_mark = FALSE)
   for (x in c(result$chats, result$users)) {
     if (!is.null(x$id) && as.character(x$id) == as.character(pid)) {
+      if (use_cache) assign(key, list(entity = x, at = Sys.time()), envir = cache)
       return(x)
     }
   }
@@ -502,6 +528,13 @@
     uname <- sub("^@", "", channel)
     ent <- tryCatch(.telegramR_resolve_username_entity(client, uname), error = function(e) {
       msg <- conditionMessage(e)
+      if (inherits(e, c("FloodWaitError", "FloodPremiumWaitError")) || grepl("FLOOD_WAIT|FloodWait", msg)) {
+        secs <- suppressWarnings(as.integer(e$seconds %||% sub(".*FLOOD_WAIT_(\\d+).*", "\\1", msg)))
+        stop(sprintf(
+          "Could not resolve channel '%s': Telegram is rate-limiting username lookups (FLOOD_WAIT%s). Wait and retry, or pass the numeric channel id. Original error: %s",
+          uname, if (length(secs) == 1 && !is.na(secs)) sprintf(", %ds", secs) else "", msg
+        ), call. = FALSE)
+      }
       stop(sprintf(
         "Could not resolve channel '%s' (it may be deleted, renamed, or inaccessible). Original error: %s",
         uname, msg

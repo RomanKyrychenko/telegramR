@@ -537,6 +537,52 @@ test_that("resolve_username_entity returns matching chat and errors when unresol
   expect_error(.telegramR_resolve_username_entity(client_bad, "chan"), "Could not resolve channel")
 })
 
+test_that("resolve_username_entity caches per client so ResolveUsername runs once", {
+  skip_on_cran()
+  ch <- structure(list(id = 123, username = "chan", title = "Channel"), class = "Channel")
+  calls <- 0L
+  client <- new.env()
+  client$call <- function(req) {
+    calls <<- calls + 1L
+    list(peer = PeerChannel$new(123), chats = list(ch), users = list())
+  }
+  expect_identical(.telegramR_resolve_username_entity(client, "chan"), ch)
+  expect_identical(.telegramR_resolve_username_entity(client, "Chan"), ch)
+  expect_equal(calls, 1L)
+
+  # A second client has its own cache.
+  other <- new.env()
+  other$call <- client$call
+  .telegramR_resolve_username_entity(other, "chan")
+  expect_equal(calls, 2L)
+
+  # ttl = 0 disables caching.
+  withr::local_options(telegramR.username_cache_ttl = 0)
+  .telegramR_resolve_username_entity(client, "chan")
+  expect_equal(calls, 3L)
+})
+
+test_that("resolve_channel reports a username FLOOD_WAIT as rate limiting, not deletion", {
+  skip_on_cran()
+  client <- list(call = function(req) {
+    stop(structure(
+      class = c("FloodWaitError", "RPCError", "error", "condition"),
+      list(message = "RPCError 420: FLOOD_WAIT_47. Flood wait: 47 seconds (~0.8 min).",
+           seconds = 47L)
+    ))
+  })
+  err <- tryCatch(.telegramR_resolve_channel(client, "@chan"), error = function(e) conditionMessage(e))
+  expect_match(err, "rate-limiting username lookups \\(FLOOD_WAIT, 47s\\)")
+  expect_false(grepl("may be deleted", err))
+
+  # A plain-text "retries exhausted" error that mentions the flood is also recognised.
+  client2 <- list(call = function(req) {
+    stop("Request was unsuccessful 5 time(s); last error: RPCError 420: FLOOD_WAIT_16.")
+  })
+  err2 <- tryCatch(.telegramR_resolve_channel(client2, "chan"), error = function(e) conditionMessage(e))
+  expect_match(err2, "FLOOD_WAIT, 16s")
+})
+
 # ---------------------------------------------------------------------------
 # Internal helpers — .telegramR_message_media_type
 # ---------------------------------------------------------------------------

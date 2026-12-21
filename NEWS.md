@@ -1,5 +1,15 @@
 # telegramR (development version)
 
+* Channel helpers now cache resolved usernames per client for an hour
+  (`options(telegramR.username_cache_ttl = )`, 0 disables), so calling
+  `download_channel_info()`, `download_channel_messages()` and friends on the
+  same channel sends one `contacts.resolveUsername` instead of one each. That
+  method is heavily rate-limited, and repeated lookups were earning escalating
+  FLOOD_WAITs. A rate-limited lookup is now reported as such instead of "it may
+  be deleted, renamed, or inaccessible".
+* `send_file()` / `upload_file()` now close the file they read (it used to leak
+  an open connection), and no longer print exiftool errors when the optional
+  exiftool program is not installed.
 * Faster TL decoding: a 100-message `messages.ChannelMessages` page now parses
   about 2.5x faster as full objects, and the first parsed response after loading the package no
   longer spends ~8 s building the constructor map. The constructor index is
