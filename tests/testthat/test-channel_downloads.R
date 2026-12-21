@@ -562,6 +562,49 @@ test_that("resolve_username_entity caches per client so ResolveUsername runs onc
   expect_equal(calls, 3L)
 })
 
+fake_cached_client <- function(call) {
+  client <- new.env()
+  ec <- EntityCache$new()
+  client$.__enclos_env__ <- new.env()
+  client$.__enclos_env__$private <- list(mb_entity_cache = ec)
+  client$call <- call
+  client
+}
+
+test_that("resolve_username_entity uses entities already seen before calling Telegram", {
+  skip_on_cran()
+  ch <- structure(list(id = 777, title = "Seen", username = "Seen_Chan", access_hash = 42), class = "Channel")
+  calls <- 0L
+  client <- fake_cached_client(function(req) { calls <<- calls + 1L; stop("should not be called") })
+  client$.__enclos_env__$private$mb_entity_cache$entities[["777"]] <- ch
+  out <- .telegramR_resolve_username_entity(client, "seen_chan")
+  expect_equal(as.numeric(out$id), 777)
+  expect_equal(calls, 0L)
+})
+
+test_that("a rate-limited lookup falls back to the account's dialogs once", {
+  skip_on_cran()
+  ch <- structure(list(id = 888, title = "Dlg", username = "dlgchan", access_hash = 7), class = "Channel")
+  flood <- function(req) stop(structure(
+    class = c("FloodWaitError", "RPCError", "error", "condition"),
+    list(message = "RPCError 420: FLOOD_WAIT_5.", seconds = 5L)
+  ))
+  dialog_loads <- 0L
+  client <- fake_cached_client(flood)
+  client$get_dialogs <- function(limit = NULL) {
+    dialog_loads <<- dialog_loads + 1L
+    client$.__enclos_env__$private$mb_entity_cache$entities[["888"]] <- ch
+    list()
+  }
+  withr::local_options(telegramR.verbose = FALSE)
+  out <- .telegramR_resolve_username_entity(client, "dlgchan")
+  expect_equal(as.numeric(out$id), 888)
+  expect_equal(dialog_loads, 1L)
+  # Not in dialogs: the flood error surfaces, and dialogs are not reloaded.
+  expect_error(.telegramR_resolve_username_entity(client, "other"), "FLOOD_WAIT")
+  expect_equal(dialog_loads, 1L)
+})
+
 test_that("resolve_channel reports a username FLOOD_WAIT as rate limiting, not deletion", {
   skip_on_cran()
   client <- list(call = function(req) {
