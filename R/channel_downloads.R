@@ -579,7 +579,10 @@
       if (.telegramR_is_flood_error(e)) {
         secs <- suppressWarnings(as.integer(e$seconds %||% sub(".*FLOOD_WAIT_(\\d+).*", "\\1", msg)))
         stop(sprintf(
-          "Could not resolve channel '%s': Telegram is rate-limiting username lookups (FLOOD_WAIT%s). Wait and retry, or pass the numeric channel id. Original error: %s",
+          paste(
+            "Could not resolve channel '%s': Telegram is rate-limiting username lookups (FLOOD_WAIT%s).",
+            "Wait and retry, or pass the numeric channel id. Original error: %s"
+          ),
           uname, if (length(secs) == 1 && !is.na(secs)) sprintf(", %ds", secs) else "", msg
         ), call. = FALSE)
       }

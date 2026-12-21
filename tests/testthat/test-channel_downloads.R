@@ -575,7 +575,10 @@ test_that("resolve_username_entity uses entities already seen before calling Tel
   skip_on_cran()
   ch <- structure(list(id = 777, title = "Seen", username = "Seen_Chan", access_hash = 42), class = "Channel")
   calls <- 0L
-  client <- fake_cached_client(function(req) { calls <<- calls + 1L; stop("should not be called") })
+  client <- fake_cached_client(function(req) {
+    calls <<- calls + 1L
+    stop("should not be called")
+  })
   client$.__enclos_env__$private$mb_entity_cache$entities[["777"]] <- ch
   out <- .telegramR_resolve_username_entity(client, "seen_chan")
   expect_equal(as.numeric(out$id), 777)
@@ -585,10 +588,12 @@ test_that("resolve_username_entity uses entities already seen before calling Tel
 test_that("a rate-limited lookup falls back to the account's dialogs once", {
   skip_on_cran()
   ch <- structure(list(id = 888, title = "Dlg", username = "dlgchan", access_hash = 7), class = "Channel")
-  flood <- function(req) stop(structure(
-    class = c("FloodWaitError", "RPCError", "error", "condition"),
-    list(message = "RPCError 420: FLOOD_WAIT_5.", seconds = 5L)
-  ))
+  flood <- function(req) {
+    stop(structure(
+      class = c("FloodWaitError", "RPCError", "error", "condition"),
+      list(message = "RPCError 420: FLOOD_WAIT_5.", seconds = 5L)
+    ))
+  }
   dialog_loads <- 0L
   client <- fake_cached_client(flood)
   client$get_dialogs <- function(limit = NULL) {
