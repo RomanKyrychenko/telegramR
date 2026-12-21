@@ -1,2 +1,2 @@
-PKG_CPPFLAGS = 
-PKG_LIBS     = -lssl -lcrypto 
+PKG_CPPFLAGS = -I/opt/local/libexec/openssl3/include
+PKG_LIBS     = -L/opt/local/libexec/openssl3/lib -lssl -lcrypto
