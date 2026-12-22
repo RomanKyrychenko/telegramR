@@ -1324,63 +1324,46 @@ get_message_id <- function(message) {
 #' }
 #' }
 #' @noRd
+# exiftool is an optional external program. Probe for it once per R session
+# without invoking it, so a missing binary costs nothing and prints nothing
+# (exiftoolr otherwise spams "sh: exiftool: not found" on every upload).
+.telegramR_exiftool_state <- new.env(parent = emptyenv())
+
+.telegramR_exiftool_available <- function() {
+  opt <- getOption("telegramR.use_exiftool", NA)
+  if (isFALSE(opt)) return(FALSE)
+  if (!is.null(.telegramR_exiftool_state$ok)) return(.telegramR_exiftool_state$ok)
+  ok <- requireNamespace("exiftoolr", quietly = TRUE) && (
+    nzchar(Sys.which("exiftool")) ||
+      file.exists(file.path(tools::R_user_dir("exiftoolr", "data"), "exiftool"))
+  )
+  .telegramR_exiftool_state$ok <- ok
+  ok
+}
+
 get_metadata <- function(file) {
-  # Check if required package is available (equivalent to checking hachoir in Python)
-  if (!requireNamespace("exiftoolr", quietly = TRUE)) {
+  if (!.telegramR_exiftool_available()) {
     return(NULL)
   }
-
-  stream <- NULL
-  close_stream <- TRUE
-  seekable <- TRUE
-
-  # Attempt to extract metadata, catching exceptions
-  tryCatch({
-    # Handle different input types
-    if (is.character(file)) {
-      stream <- base::file(file, "rb")
-    } else if (is.raw(file)) {
-      stream <- rawConnection(file, "rb")
-    } else {
-      stream <- file
-      close_stream <- FALSE
-    }
-
-    # Check if seekable
-    if (inherits(stream, "connection")) {
-      seekable <- isSeekable(stream)
-    } else {
-      seekable <- FALSE
-    }
-
-    if (!seekable) {
-      return(NULL)
-    }
-
-    # Save current position
-    pos <- seek(stream)
-    filename <- if (inherits(file, "connection") && !is.null(attr(file, "name"))) attr(file, "name") else ""
-
-    # Extract metadata using exiftoolr (approximating hachoir functionality)
-    # Note: exiftoolr returns a data.frame or list; adjust as needed
-    metadata <- exiftoolr::exif_read(stream)
-
-    # Convert to list if it's a data.frame
-    if (is.data.frame(metadata)) {
-      metadata <- as.list(metadata)
-    }
-
-    return(metadata)
-  }, error = function(e) {
-    warning(sprintf("Failed to analyze %s: %s", file, conditionMessage(e)))
+  # exiftoolr works on paths, not connections.
+  path <- NULL
+  if (is.character(file) && length(file) == 1 && file.exists(file)) {
+    path <- file
+  } else if (is.raw(file)) {
+    path <- tempfile()
+    writeBin(file, path)
+    on.exit(unlink(path), add = TRUE)
+  } else {
     return(NULL)
-  }, finally = {
-    if (!is.null(stream) && close_stream) {
-      close(stream)
-    } else if (!is.null(stream) && seekable) {
-      seek(stream, pos)
-    }
-  })
+  }
+  metadata <- tryCatch(
+    suppressWarnings(suppressMessages(exiftoolr::exif_read(path))),
+    error = function(e) NULL
+  )
+  if (is.data.frame(metadata)) {
+    metadata <- as.list(metadata)
+  }
+  metadata
 }
 
 #' Get Attributes for File

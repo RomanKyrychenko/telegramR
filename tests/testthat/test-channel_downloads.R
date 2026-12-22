@@ -537,6 +537,100 @@ test_that("resolve_username_entity returns matching chat and errors when unresol
   expect_error(.telegramR_resolve_username_entity(client_bad, "chan"), "Could not resolve channel")
 })
 
+test_that("resolve_username_entity caches per client so ResolveUsername runs once", {
+  skip_on_cran()
+  ch <- structure(list(id = 123, username = "chan", title = "Channel"), class = "Channel")
+  calls <- 0L
+  client <- new.env()
+  client$call <- function(req) {
+    calls <<- calls + 1L
+    list(peer = PeerChannel$new(123), chats = list(ch), users = list())
+  }
+  expect_identical(.telegramR_resolve_username_entity(client, "chan"), ch)
+  expect_identical(.telegramR_resolve_username_entity(client, "Chan"), ch)
+  expect_equal(calls, 1L)
+
+  # A second client has its own cache.
+  other <- new.env()
+  other$call <- client$call
+  .telegramR_resolve_username_entity(other, "chan")
+  expect_equal(calls, 2L)
+
+  # ttl = 0 disables caching.
+  withr::local_options(telegramR.username_cache_ttl = 0)
+  .telegramR_resolve_username_entity(client, "chan")
+  expect_equal(calls, 3L)
+})
+
+fake_cached_client <- function(call) {
+  client <- new.env()
+  ec <- EntityCache$new()
+  client$.__enclos_env__ <- new.env()
+  client$.__enclos_env__$private <- list(mb_entity_cache = ec)
+  client$call <- call
+  client
+}
+
+test_that("resolve_username_entity uses entities already seen before calling Telegram", {
+  skip_on_cran()
+  ch <- structure(list(id = 777, title = "Seen", username = "Seen_Chan", access_hash = 42), class = "Channel")
+  calls <- 0L
+  client <- fake_cached_client(function(req) {
+    calls <<- calls + 1L
+    stop("should not be called")
+  })
+  client$.__enclos_env__$private$mb_entity_cache$entities[["777"]] <- ch
+  out <- .telegramR_resolve_username_entity(client, "seen_chan")
+  expect_equal(as.numeric(out$id), 777)
+  expect_equal(calls, 0L)
+})
+
+test_that("a rate-limited lookup falls back to the account's dialogs once", {
+  skip_on_cran()
+  ch <- structure(list(id = 888, title = "Dlg", username = "dlgchan", access_hash = 7), class = "Channel")
+  flood <- function(req) {
+    stop(structure(
+      class = c("FloodWaitError", "RPCError", "error", "condition"),
+      list(message = "RPCError 420: FLOOD_WAIT_5.", seconds = 5L)
+    ))
+  }
+  dialog_loads <- 0L
+  client <- fake_cached_client(flood)
+  client$get_dialogs <- function(limit = NULL) {
+    dialog_loads <<- dialog_loads + 1L
+    client$.__enclos_env__$private$mb_entity_cache$entities[["888"]] <- ch
+    list()
+  }
+  withr::local_options(telegramR.verbose = FALSE)
+  out <- .telegramR_resolve_username_entity(client, "dlgchan")
+  expect_equal(as.numeric(out$id), 888)
+  expect_equal(dialog_loads, 1L)
+  # Not in dialogs: the flood error surfaces, and dialogs are not reloaded.
+  expect_error(.telegramR_resolve_username_entity(client, "other"), "FLOOD_WAIT")
+  expect_equal(dialog_loads, 1L)
+})
+
+test_that("resolve_channel reports a username FLOOD_WAIT as rate limiting, not deletion", {
+  skip_on_cran()
+  client <- list(call = function(req) {
+    stop(structure(
+      class = c("FloodWaitError", "RPCError", "error", "condition"),
+      list(message = "RPCError 420: FLOOD_WAIT_47. Flood wait: 47 seconds (~0.8 min).",
+           seconds = 47L)
+    ))
+  })
+  err <- tryCatch(.telegramR_resolve_channel(client, "@chan"), error = function(e) conditionMessage(e))
+  expect_match(err, "rate-limiting username lookups \\(FLOOD_WAIT, 47s\\)")
+  expect_false(grepl("may be deleted", err))
+
+  # A plain-text "retries exhausted" error that mentions the flood is also recognised.
+  client2 <- list(call = function(req) {
+    stop("Request was unsuccessful 5 time(s); last error: RPCError 420: FLOOD_WAIT_16.")
+  })
+  err2 <- tryCatch(.telegramR_resolve_channel(client2, "chan"), error = function(e) conditionMessage(e))
+  expect_match(err2, "FLOOD_WAIT, 16s")
+})
+
 # ---------------------------------------------------------------------------
 # Internal helpers — .telegramR_message_media_type
 # ---------------------------------------------------------------------------

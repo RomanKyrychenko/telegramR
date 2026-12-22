@@ -317,7 +317,8 @@ FileStream <- R6::R6Class(
     #  @return None.
     close = function() {
       if (self$close_stream && !is.null(self$stream)) {
-        base::close(self$stream)
+        tryCatch(base::close(self$stream), error = function(e) NULL)
+        self$stream <- NULL
       }
     },
 

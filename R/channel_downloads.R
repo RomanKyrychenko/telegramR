@@ -230,12 +230,86 @@
   invisible(TRUE)
 }
 
+# Per-client cache of resolved usernames. contacts.resolveUsername is one of
+# Telegram's most tightly rate-limited methods: calling it for every helper
+# call (download_channel_info, then _messages, then _reactions, ...) quickly
+# earns escalating FLOOD_WAITs. Telethon avoids this by remembering usernames in
+# its session; here the cache lives on the client object for
+# `getOption("telegramR.username_cache_ttl", 3600)` seconds (0 disables it).
+.telegramR_username_cache <- function(client) {
+  cache <- attr(client, "telegramR_username_cache", exact = TRUE)
+  if (!is.environment(cache)) {
+    cache <- new.env(parent = emptyenv())
+    attr(client, "telegramR_username_cache") <- cache
+  }
+  cache
+}
+
+.telegramR_is_flood_error <- function(e) {
+  inherits(e, c("FloodWaitError", "FloodPremiumWaitError")) ||
+    grepl("FLOOD_WAIT|FloodWait", conditionMessage(e))
+}
+
+# Look a username up among the entities this client has already seen (dialogs,
+# message pages, earlier resolutions), the way Telethon consults its session
+# before calling contacts.resolveUsername.
+.telegramR_cached_entity_by_username <- function(client, username) {
+  cache <- tryCatch(client$.__enclos_env__$private$mb_entity_cache, error = function(e) NULL)
+  ents <- tryCatch(cache$entities, error = function(e) NULL)
+  if (!is.list(ents) || length(ents) == 0) return(NULL)
+  key <- tolower(username)
+  for (x in ents) {
+    names_x <- tryCatch(x$username, error = function(e) NULL)
+    extra <- tryCatch(x$usernames, error = function(e) NULL)
+    if (is.list(extra)) {
+      names_x <- c(names_x, unlist(lapply(extra, function(u) tryCatch(u$username, error = function(e) NULL))))
+    }
+    names_x <- names_x[is.character(names_x) & !is.na(names_x)]
+    if (length(names_x) && key %in% tolower(names_x) &&
+        !is.null(tryCatch(x$access_hash, error = function(e) NULL))) {
+      return(x)
+    }
+  }
+  NULL
+}
+
 .telegramR_resolve_username_entity <- function(client, username) {
-  result <- .telegramR_resolve_future(client$call(ResolveUsernameRequest$new(username)))
+  key <- tolower(username)
+  ttl <- suppressWarnings(as.numeric(getOption("telegramR.username_cache_ttl", 3600)))
+  use_cache <- length(ttl) == 1 && !is.na(ttl) && ttl > 0 && is.environment(client)
+  cache <- if (use_cache) .telegramR_username_cache(client) else NULL
+  remember <- function(x) {
+    if (use_cache) assign(key, list(entity = x, at = Sys.time()), envir = cache)
+    x
+  }
+  if (use_cache) {
+    hit <- cache[[key]]
+    if (!is.null(hit) && difftime(Sys.time(), hit$at, units = "secs") < ttl) {
+      return(hit$entity)
+    }
+    seen <- .telegramR_cached_entity_by_username(client, username)
+    if (!is.null(seen)) return(remember(seen))
+  }
+  result <- tryCatch(
+    .telegramR_resolve_future(client$call(ResolveUsernameRequest$new(username))),
+    error = function(e) {
+      # Rate-limited: the channel may still be reachable through the account's
+      # dialogs (one dialogs load per client, not one per helper call).
+      if (use_cache && .telegramR_is_flood_error(e) && is.null(cache[[".dialogs_loaded"]])) {
+        assign(".dialogs_loaded", TRUE, envir = cache)
+        .tg_info("Username lookups are rate-limited; looking for @{username} in your dialogs")
+        tryCatch(.telegramR_resolve_future(client$get_dialogs(limit = 200)), error = function(e2) NULL)
+        seen <- .telegramR_cached_entity_by_username(client, username)
+        if (!is.null(seen)) return(list(.cached = seen))
+      }
+      stop(e)
+    }
+  )
+  if (!is.null(result$.cached)) return(remember(result$.cached))
   pid <- get_peer_id(result$peer, add_mark = FALSE)
   for (x in c(result$chats, result$users)) {
     if (!is.null(x$id) && as.character(x$id) == as.character(pid)) {
-      return(x)
+      return(remember(x))
     }
   }
   stop(sprintf("Could not resolve channel '%s'", username), call. = FALSE)
@@ -502,6 +576,16 @@
     uname <- sub("^@", "", channel)
     ent <- tryCatch(.telegramR_resolve_username_entity(client, uname), error = function(e) {
       msg <- conditionMessage(e)
+      if (.telegramR_is_flood_error(e)) {
+        secs <- suppressWarnings(as.integer(e$seconds %||% sub(".*FLOOD_WAIT_(\\d+).*", "\\1", msg)))
+        stop(sprintf(
+          paste(
+            "Could not resolve channel '%s': Telegram is rate-limiting username lookups (FLOOD_WAIT%s).",
+            "Wait and retry, or pass the numeric channel id. Original error: %s"
+          ),
+          uname, if (length(secs) == 1 && !is.na(secs)) sprintf(", %ds", secs) else "", msg
+        ), call. = FALSE)
+      }
       stop(sprintf(
         "Could not resolve channel '%s' (it may be deleted, renamed, or inaccessible). Original error: %s",
         uname, msg
@@ -1755,6 +1839,8 @@ download_channel_info <- function(client, channel, region = NULL, include_raw = 
         if (grepl("PromiseTimeoutError|ReadTimeoutError|No more data left to read", msg) && isTRUE(reconnect_on_timeout)) {
           .telegramR_reconnect_client(client)
         }
+        # Retrying a rate-limited lookup only extends the limit.
+        if (grepl("rate-limiting username lookups", msg, fixed = TRUE)) resolve_attempt <<- max_attempts
         NULL
       }
     )

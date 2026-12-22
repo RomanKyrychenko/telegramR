@@ -319,3 +319,25 @@ test_that("chunks exact multiple produces no partial chunk", {
   expect_equal(length(result), 2L)
   expect_equal(result[[2]], c(4L, 5L, 6L))
 })
+
+test_that("get_metadata is silent and NULL when exiftool is unavailable", {
+  skip_on_cran()
+  withr::local_options(telegramR.use_exiftool = FALSE)
+  f <- tempfile(fileext = ".txt")
+  writeLines("hello", f)
+  expect_silent(res <- get_metadata(f))
+  expect_null(res)
+  expect_null(get_metadata(as.raw(1:4)))
+})
+
+test_that("FileStream close is idempotent and releases the connection", {
+  skip_on_cran()
+  f <- tempfile(fileext = ".bin")
+  writeBin(as.raw(1:10), f)
+  before <- nrow(showConnections())
+  fs <- FileStream$new(f)
+  expect_equal(nrow(showConnections()), before + 1L)
+  fs$close()
+  fs$close()
+  expect_equal(nrow(showConnections()), before)
+})

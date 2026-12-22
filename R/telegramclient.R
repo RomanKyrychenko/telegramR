@@ -3654,6 +3654,7 @@ TelegramClient <- R6::R6Class(
                            progress_callback = NULL, ...) {
       future::future({
         stream <- FileStream$new(file, file_size)
+        on.exit(tryCatch(stream$close(), error = function(e) NULL), add = TRUE)
         file_size <- stream$file_size
 
         if (is.null(part_size_kb)) {
@@ -4895,7 +4896,8 @@ TelegramClient <- R6::R6Class(
         if (private$raise_last_call_error && !is.null(last_error)) {
           stop(last_error)
         }
-        stop(sprintf("Request was unsuccessful %d time(s)", attempt))
+        stop(sprintf("Request was unsuccessful %d time(s)%s", attempt,
+                     if (!is.null(last_error)) paste0("; last error: ", conditionMessage(last_error)) else ""))
       }, error = function(e) {
         if (inherits(e, c("RPCError", "PhoneMigrateError", "NetworkMigrateError", "UserMigrateError"))) {
           stop(e)
