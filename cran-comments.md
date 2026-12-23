@@ -1,66 +1,49 @@
-# CRAN Submission Comments — telegramR 0.0.2
+# CRAN Submission Comments — telegramR 0.0.3
+
+This is a minor release: bug fixes, faster decoding and a fix for the
+"forceSymbols" NOTE on r-devel-linux-x86_64-fedora-clang.
 
 ## Test environments
 
-* Local: macOS (aarch64), R 4.5.1, `R CMD check --as-cran`
-* GitHub Actions: Ubuntu 24.04, R-devel, R-release, R-oldrel
+* Local: Ubuntu 24.04, R 4.3.3, `R CMD check --as-cran`
+* GitHub Actions: Ubuntu 24.04 (R-devel, R-release, R-oldrel-1),
+  macOS (R-release), Windows (R-release)
 
 ## R CMD check results
 
-0 errors | 0 warnings | 2 notes
+0 errors | 0 warnings | 1 note
 
-One warning appears only in the local run and is a toolchain artefact, not a
-package issue; it does not occur on CRAN's build machines:
+* Installed size (~17.7Mb; `R` 13.0Mb). `R/types.R` is generated from
+  Telegram's TL (Type Language) schema and contains the full set of protocol
+  classes; complete MTProto coverage needs it. The source tarball is ~3.4Mb.
 
-* `unknown warning group '-Wfixed-enum-extension'` originates in R's own
-  header `R_ext/Boolean.h`, whose `#pragma clang diagnostic` names a warning
-  group that a bleeding-edge Apple clang (clang 21) no longer recognises, so
-  clang emits it via the default-on `-Wunknown-warning-option`. It is
-  independent of the package's flags, and CRAN's clang recognises the group.
-  The package's own C/C++ compiles cleanly.
+The local run also reported notes that come from its sandboxed network (URLs
+could not be reached, "unable to verify current time") and from the local R
+build (a non-portable `-mno-omit-leaf-frame-pointer` flag in Ubuntu's R
+configuration, not in the package). These do not apply on CRAN.
 
-(The "checkbashisms" warning and the "unable to verify current time" note seen
-in earlier local runs were purely local: the script was not installed and the
-machine was offline. The `configure`/`cleanup` scripts are POSIX `sh` and pass
-`checkbashisms`.)
+## CRAN check results for 0.0.2
 
-### NOTE 1: Possibly unsafe call — `unlockBinding`
+All flavours are OK except one NOTE on r-devel-linux-x86_64-fedora-clang:
+"Please ensure forceSymbols = TRUE in dynlib 'telegramR'". This version
+registers its native routines with `R_forceSymbols(dll, TRUE)`; all `.Call()`
+sites already pass registered symbols.
 
-```
-File 'telegramR/R/rsa.R':
-  unlockBinding("server_keys", env)
-```
+## Reverse dependencies
 
-`unlockBinding` is used once during package initialisation to populate the
-`server_keys` environment with the RSA public keys that Telegram's MTProto
-protocol requires. The keys are stored in a locked binding to prevent
-accidental modification after initialisation; that locking prevents the
-initial write, so the binding is briefly unlocked. The call runs once and is
-not exposed to users.
-
-### NOTE 2: Installed size
-
-```
-installed size is ~17.4Mb
-sub-directories of 1Mb or more:
-  R        14.3Mb
-```
-
-`R/types.R` is auto-generated from Telegram's TL (Type Language) schema and
-contains the full set of protocol classes; this is unavoidable for complete
-MTProto coverage and is consistent with other auto-generated protocol-binding
-packages. The source tarball is ~3.4Mb.
-
-### NOTE 3: Overall check time
-
-Check time is elevated because of the large number of auto-generated R6 class
-definitions in `R/types.R`. There is no way to reduce this materially without
-reducing protocol coverage.
+There are no reverse dependencies.
 
 ## Changes in this version
 
-* Synced the bundled TL schema to layer 229 and regenerated all TL type and
-  request classes (fixes dialog and message parsing against current servers).
-* Reworked the schema code-generation tooling in `data-raw/` entirely in R.
-* Fixed 64-bit integer / byte-field serialisation and the send-media chain.
-* Fixed the unqualified `openssl::rand_bytes()` call and the `Rcpp` import.
+* Native routines are registered with `R_forceSymbols(dll, TRUE)`.
+* Faster decoding of Telegram responses, including a compiled table-driven
+  decoder for message pages.
+* Username lookups are cached per client, which avoids Telegram's rate limits
+  (FLOOD_WAIT); rate-limited lookups are reported as such.
+* Fixed a leaked file connection in uploads, truncated video downloads, and
+  zero reactions reported by `download_channel_reactions()`.
+* Decoding problems now raise a classed warning instead of failing silently.
+* Console output uses 'cli'; the 'logger' dependency is dropped.
+* `inst/CITATION` now cites a single URL.
+* 'tibble' (already in Imports) is now imported in NAMESPACE, so returned
+  tibbles always print compactly, including in the vignettes.

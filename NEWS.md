@@ -1,5 +1,10 @@
-# telegramR (development version)
+# telegramR 0.0.3
 
+* Native routines are registered with `R_forceSymbols(dll, TRUE)`, fixing
+  the CRAN check NOTE "Please ensure forceSymbols = TRUE" (r-devel fedora-clang).
+* `library(telegramR)` now loads 'tibble', so the tibbles the package returns
+  always print compactly (previously they could print every row as a plain
+  data frame until some package function had loaded 'tibble').
 * Channel helpers now cache resolved usernames per client for an hour
   (`options(telegramR.username_cache_ttl = )`, 0 disables), so calling
   `download_channel_info()`, `download_channel_messages()` and friends on the

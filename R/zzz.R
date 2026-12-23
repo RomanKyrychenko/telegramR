@@ -1,5 +1,6 @@
 #' @useDynLib telegramR, .registration = TRUE
 #' @importFrom Rcpp evalCpp
+#' @importFrom tibble tibble
 NULL
 
 # Constructor id -> class name index, computed once when the package is

@@ -575,3 +575,11 @@ String bytes_to_int64_str_cpp(RawVector bytes, bool is_signed) {
   }
   return String(buf);
 }
+
+// Native routines are only reached through the registered symbols that
+// RcppExports.R passes to .Call(), never by name, so forbid lookup by string
+// (CRAN's "Please ensure forceSymbols = TRUE" note).
+// [[Rcpp::init]]
+void telegramR_force_symbols(DllInfo *dll) {
+  R_forceSymbols(dll, TRUE);
+}
